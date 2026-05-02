@@ -16,16 +16,16 @@ const app = express();
 const PORT = 4000;
 const MONGO_URI = 'mongodb://127.0.0.1:27017/flowo_db';
 
-const API_KEY = 'FLOWO_SECRET_123';
-
 // ==========================================
 // 1. SECURITY MIDDLEWARE
 // ==========================================
 
+// Secure headers
 app.use(helmet({
   crossOriginResourcePolicy: false,
 }));
 
+// ✅ CORS (clean + strict)
 const allowedOrigins = [
   'http://localhost:3000',
   'http://localhost:3001',
@@ -34,16 +34,18 @@ const allowedOrigins = [
 ];
 
 app.use(cors({
-  origin: function (origin, callback) {
-    if (!origin) return callback(null, true);
+  origin: (origin, callback) => {
+    if (!origin) return callback(null, true); // allow Postman/curl
     if (allowedOrigins.includes(origin)) return callback(null, true);
     return callback(new Error('CORS not allowed'));
   },
   credentials: true
 }));
 
+// Body parser
 app.use(express.json({ limit: '10kb' }));
 
+// Fix query mutation (Express 5 safety)
 app.use((req, res, next) => {
   Object.defineProperty(req, 'query', {
     value: req.query ? { ...req.query } : {},
@@ -52,9 +54,11 @@ app.use((req, res, next) => {
   next();
 });
 
+// Security
 app.use(mongoSanitize());
 app.use(hpp());
 
+// Rate limiting
 const limiter = rateLimit({
   max: 100,
   windowMs: 15 * 60 * 1000,
@@ -63,32 +67,12 @@ const limiter = rateLimit({
 app.use('/api', limiter);
 
 // ==========================================
-// 🔑 FIXED API KEY MIDDLEWARE
-// ==========================================
-app.use('/api', (req, res, next) => {
-  const apiKey = req.headers['x-api-key'];
-
-  // ✅ VERY IMPORTANT: Allow auth routes (login/register)
-  if (req.path.startsWith('/auth')) {
-    return next();
-  }
-
-  // Allow GET requests
-  if (req.method === 'GET') return next();
-
-  if (apiKey !== API_KEY) {
-    return res.status(401).json({ message: 'Unauthorized' });
-  }
-
-  next();
-});
-
-// ==========================================
 // 2. STATIC FILES
 // ==========================================
 
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
+// Ensure folders exist
 ['./uploads/blogs', './uploads/screenshots'].forEach(dir => {
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
@@ -101,7 +85,7 @@ app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 mongoose.connect(MONGO_URI)
   .then(conn => console.log(`MongoDB Connected: ${conn.connection.host}`))
   .catch(err => {
-    console.error(err);
+    console.error("MongoDB Error:", err);
     process.exit(1);
   });
 
@@ -122,6 +106,7 @@ app.use('/api/orders', require('./Routes/orderRoutes'));
 app.use('/api/auth', require('./Routes/auth'));
 app.use('/api/analytics', require('./Routes/analytics'));
 
+// Health check
 app.get('/api/status', (req, res) => {
   res.json({
     status: "success",
@@ -129,6 +114,7 @@ app.get('/api/status', (req, res) => {
   });
 });
 
+// Root route
 app.get('/', (req, res) => {
   res.send('Flowo API is live 🚀');
 });
