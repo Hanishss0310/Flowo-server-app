@@ -1,4 +1,6 @@
+
 require('dotenv').config();
+
 const express = require('express');
 const cors = require('cors');
 const mongoose = require('mongoose');
@@ -14,92 +16,153 @@ const app = express();
 // ==========================================
 // CONFIGURATION
 // ==========================================
+
 const PORT = process.env.PORT || 4000;
-const MONGO_URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/flowo_db';
+const MONGO_URI =
+  process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/flowo_db';
 
 // ==========================================
 // 1. SECURITY MIDDLEWARE
 // ==========================================
 
-// Secure headers
-app.use(helmet({
-  crossOriginResourcePolicy: false,
-}));
+// Secure HTTP headers
+app.use(
+  helmet({
+    crossOriginResourcePolicy: false,
+  })
+);
 
-// ✅ CORS (clean + strict)
+// ==========================================
+// CORS CONFIGURATION
+// ==========================================
+
 const allowedOrigins = [
   'http://localhost:3000',
   'http://localhost:3001',
   'https://flowo-admin.web.app',
   'https://flowo-admin.firebaseapp.com',
   'https://flowo.in',
-  'https://www.flowo.in'
+  'https://www.flowo.in',
 ];
 
 const corsOptions = {
   origin: (origin, callback) => {
-    if (!origin) return callback(null, true); // allow Postman/curl/server-to-server
-    if (allowedOrigins.includes(origin)) return callback(null, true);
-    return callback(null, false);
+    // Allow requests without an Origin header (e.g. curl or server-to-server).
+    if (!origin) {
+      return callback(null, true);
+    }
+
+    if (allowedOrigins.includes(origin)) {
+      return callback(null, true);
+    }
+
+    return callback(new Error(`CORS blocked for origin: ${origin}`));
   },
+
   credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'x-api-key'],
-  optionsSuccessStatus: 200
+
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+
+  allowedHeaders: [
+    'Content-Type',
+    'Authorization',
+    'x-api-key',
+  ],
+
+  optionsSuccessStatus: 200,
 };
 
+// Handles normal requests and CORS preflight OPTIONS requests.
+// Do not add app.options('*', ...) with Express 5.
 app.use(cors(corsOptions));
-app.options('*', cors(corsOptions));
 
-// Body parser
+// ==========================================
+// BODY PARSING
+// ==========================================
+
 app.use(express.json({ limit: '10kb' }));
+app.use(express.urlencoded({ extended: true, limit: '10kb' }));
 
-// Fix query mutation (Express 5 safety)
+// ==========================================
+// QUERY COMPATIBILITY
+// ==========================================
+
 app.use((req, res, next) => {
   Object.defineProperty(req, 'query', {
-    value: req.query ? { ...req.query } : {},
-    writable: true
+    value: { ...req.query },
+    writable: true,
+    configurable: true,
   });
+
   next();
 });
 
-// Security
+// ==========================================
+// SECURITY MIDDLEWARE
+// ==========================================
+
+// Sanitize MongoDB query operators.
+// This configuration is compatible with versions of
+// express-mongo-sanitize that support req.body sanitization.
 app.use(mongoSanitize());
+
 app.use(hpp());
 
-// Rate limiting
+// ==========================================
+// RATE LIMITING
+// ==========================================
+
 const limiter = rateLimit({
-  max: 100,
   windowMs: 15 * 60 * 1000,
-  message: 'Too many requests, try again later.',
+  max: 100,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    status: 'error',
+    message: 'Too many requests. Please try again later.',
+  },
 });
+
 app.use('/api', limiter);
 
 // ==========================================
-// 2. STATIC FILES
+// 2. STATIC FILES & UPLOAD DIRECTORIES
 // ==========================================
 
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+const uploadsPath = path.join(__dirname, 'uploads');
 
-// Ensure folders exist
-['./uploads/blogs', './uploads/screenshots'].forEach(dir => {
+const uploadDirectories = [
+  uploadsPath,
+  path.join(uploadsPath, 'blogs'),
+  path.join(uploadsPath, 'screenshots'),
+];
+
+uploadDirectories.forEach((dir) => {
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
 });
 
+app.use('/uploads', express.static(uploadsPath));
+
 // ==========================================
-// 3. DATABASE
+// 3. DATABASE CONNECTION
 // ==========================================
-mongoose.connect(MONGO_URI)
-  .then(conn => console.log(`MongoDB Connected: ${conn.connection.host}`))
-  .catch(err => {
-    console.error("MongoDB Error:", err);
+
+mongoose
+  .connect(MONGO_URI)
+  .then(() => {
+    console.log(
+      `MongoDB Connected: ${mongoose.connection.host}`
+    );
+  })
+  .catch((err) => {
+    console.error('MongoDB Connection Error:', err.message);
     process.exit(1);
   });
 
 // ==========================================
-// 4. ROUTES
+// 4. API ROUTES
 // ==========================================
 
 app.use('/api/newsletter', require('./Routes/newsletterRoutes'));
@@ -115,22 +178,68 @@ app.use('/api/orders', require('./Routes/orderRoutes'));
 app.use('/api/auth', require('./Routes/auth'));
 app.use('/api/analytics', require('./Routes/analytics'));
 
-// Health check
+// ==========================================
+// 5. HEALTH CHECK
+// ==========================================
+
 app.get('/api/status', (req, res) => {
-  res.json({
-    status: "success",
-    message: "Flowo API running 🚀"
+  res.status(200).json({
+    status: 'success',
+    message: 'Flowo API running 🚀',
   });
 });
 
-// Root route
+// ==========================================
+// 6. ROOT ROUTE
+// ==========================================
+
 app.get('/', (req, res) => {
-  res.send('Flowo API is live 🚀');
+  res.status(200).send('Flowo API is live 🚀');
 });
 
 // ==========================================
-// 5. START SERVER
+// 7. 404 HANDLER
 // ==========================================
-app.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
+
+app.use((req, res) => {
+  res.status(404).json({
+    status: 'error',
+    message: `Route not found: ${req.method} ${req.originalUrl}`,
+  });
+});
+
+// ==========================================
+// 8. GLOBAL ERROR HANDLER
+// ==========================================
+
+app.use((err, req, res, next) => {
+  console.error('Server Error:', err.message);
+
+  if (res.headersSent) {
+    return next(err);
+  }
+
+  // Handle errors raised by the CORS callback.
+  if (err.message.startsWith('CORS blocked for origin:')) {
+    return res.status(403).json({
+      status: 'error',
+      message: 'Origin not allowed by CORS policy.',
+    });
+  }
+
+  res.status(err.status || 500).json({
+    status: 'error',
+    message:
+      process.env.NODE_ENV === 'production'
+        ? 'Internal server error.'
+        : err.message,
+  });
+});
+
+// ==========================================
+// 9. START SERVER
+// ==========================================
+
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`Flowo server running on port ${PORT}`);
 });
