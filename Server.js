@@ -1,3 +1,4 @@
+require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const mongoose = require('mongoose');
@@ -13,8 +14,8 @@ const app = express();
 // ==========================================
 // CONFIGURATION
 // ==========================================
-const PORT = 4000;
-const MONGO_URI = 'mongodb://127.0.0.1:27017/flowo_db';
+const PORT = process.env.PORT || 4000;
+const MONGO_URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/flowo_db';
 
 // ==========================================
 // 1. SECURITY MIDDLEWARE
@@ -30,17 +31,25 @@ const allowedOrigins = [
   'http://localhost:3000',
   'http://localhost:3001',
   'https://flowo-admin.web.app',
-  'https://flowo.in'
+  'https://flowo-admin.firebaseapp.com',
+  'https://flowo.in',
+  'https://www.flowo.in'
 ];
 
-app.use(cors({
+const corsOptions = {
   origin: (origin, callback) => {
-    if (!origin) return callback(null, true); // allow Postman/curl
+    if (!origin) return callback(null, true); // allow Postman/curl/server-to-server
     if (allowedOrigins.includes(origin)) return callback(null, true);
-    return callback(new Error('CORS not allowed'));
+    return callback(null, false);
   },
-  credentials: true
-}));
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'x-api-key'],
+  optionsSuccessStatus: 200
+};
+
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
 
 // Body parser
 app.use(express.json({ limit: '10kb' }));
