@@ -80,8 +80,8 @@ app.use(cors(corsOptions));
 // BODY PARSING
 // ==========================================
 
-app.use(express.json({ limit: '10kb' }));
-app.use(express.urlencoded({ extended: true, limit: '10kb' }));
+app.use(express.json({ limit: '50kb' }));
+app.use(express.urlencoded({ extended: true, limit: '50kb' }));
 
 // ==========================================
 // QUERY COMPATIBILITY
@@ -114,7 +114,7 @@ app.use(hpp());
 
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 100,
+  max: 500,
   standardHeaders: true,
   legacyHeaders: false,
   message: {
@@ -167,6 +167,8 @@ mongoose
 
 app.use('/api/newsletter', require('./Routes/newsletterRoutes'));
 app.use('/api/products', require('./Routes/productRoutes'));
+app.use('/api/reviews', require('./Routes/reviewRoutes'));
+app.use('/api/sales', require('./Routes/saleRoutes'));
 app.use('/api/contact', require('./Routes/contactRoutes'));
 app.use('/api/blogs', require('./Routes/blogRoutes'));
 

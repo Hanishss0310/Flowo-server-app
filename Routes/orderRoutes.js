@@ -7,6 +7,11 @@ const nodemailer = require('nodemailer'); // <-- Imported Nodemailer
 
 const Order = require('../Models/Order');
 const Coupon = require('../Models/Coupon');
+const Product = require('../Models/Product');
+const {
+  getActiveValidSales,
+  enrichProductWithPricing,
+} = require('../utils/pricingAndSales');
 
 // ==========================================
 // EMAIL TRANSPORTER CONFIGURATION
@@ -48,25 +53,84 @@ router.post('/', upload.single('screenshot'), async (req, res) => {
     }
 
     const items = JSON.parse(req.body.items);
-
-    const formattedOrderItems = items.map(item => ({
-      product: item._id,
-      name: item.name,
-      size: item.size,
-      quantity: item.quantity,
-      price: item.price,
-      image: item.images && item.images.length > 0 ? item.images[0] : ''
-    }));
-
-    // Handle Coupon Safely (Only attach if it exists)
-    let couponData = { applied: false };
-    if (req.body.couponId && req.body.couponId !== 'null') {
-      couponData = {
-        applied: true,
-        couponId: req.body.couponId,
-        couponCode: req.body.couponCode
-      };
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'Order must contain at least one item',
+      });
     }
+
+    // Recalculate authoritative item prices from DB + active sales
+    const now = new Date();
+    const productIds = items.map((item) => item._id).filter(Boolean);
+    const [dbProducts, activeSales] = await Promise.all([
+      Product.find({ _id: { $in: productIds } }),
+      getActiveValidSales(now),
+    ]);
+
+    const productMap = new Map();
+    dbProducts.forEach((p) => {
+      productMap.set(String(p._id), enrichProductWithPricing(p, activeSales, now));
+    });
+
+    const formattedOrderItems = items.map((item) => {
+      const dbProduct = productMap.get(String(item._id));
+      const authoritativePrice = dbProduct
+        ? dbProduct.finalPrice
+        : Number(item.price || 0);
+      const quantity = Math.max(1, Number(item.quantity || 1));
+
+      return {
+        product: item._id,
+        name: dbProduct ? dbProduct.name : item.name,
+        size: item.size || 'M',
+        quantity,
+        price: authoritativePrice,
+        image:
+          dbProduct && dbProduct.images && dbProduct.images.length > 0
+            ? dbProduct.images[0]
+            : item.images && item.images.length > 0
+            ? item.images[0]
+            : '',
+      };
+    });
+
+    const authoritativeSubtotal = formattedOrderItems.reduce(
+      (sum, item) => sum + item.price * item.quantity,
+      0
+    );
+
+    // Handle Coupon Safely (Only attach if it exists and validate server-side)
+    let couponData = { applied: false };
+    let authoritativeDiscount = 0;
+
+    if (req.body.couponId && req.body.couponId !== 'null') {
+      const couponDoc = await Coupon.findById(req.body.couponId);
+      if (
+        couponDoc &&
+        couponDoc.isActive &&
+        now >= couponDoc.startDate &&
+        now <= couponDoc.expiryDate &&
+        (!couponDoc.usageLimit || couponDoc.usedCount < couponDoc.usageLimit) &&
+        authoritativeSubtotal >= couponDoc.minOrderValue
+      ) {
+        let rawDisc = (authoritativeSubtotal * couponDoc.discountPercent) / 100;
+        if (couponDoc.maxDiscountAmount && rawDisc > couponDoc.maxDiscountAmount) {
+          rawDisc = couponDoc.maxDiscountAmount;
+        }
+        authoritativeDiscount = Math.floor(rawDisc);
+        couponData = {
+          applied: true,
+          couponId: couponDoc._id,
+          couponCode: couponDoc.couponCode,
+        };
+      }
+    }
+
+    const authoritativeTotal = Math.max(
+      0,
+      Math.floor(authoritativeSubtotal - authoritativeDiscount)
+    );
 
     // Map the flat variables from FormData directly to the Mongoose Schema
     const newOrder = new Order({
@@ -90,9 +154,9 @@ router.post('/', upload.single('screenshot'), async (req, res) => {
         screenshotPath: `/uploads/screenshots/${req.file.filename}` 
       },
       financials: {
-        subtotal: Number(req.body.subtotal),
-        discountAmount: Number(req.body.discountAmount),
-        totalAmount: Number(req.body.finalTotal)
+        subtotal: Math.round(authoritativeSubtotal * 100) / 100,
+        discountAmount: authoritativeDiscount,
+        totalAmount: authoritativeTotal
       },
       coupon: couponData
     });
